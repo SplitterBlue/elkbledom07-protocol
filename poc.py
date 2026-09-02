@@ -8,7 +8,8 @@ The devices tested expose:
   - Notify:  0000fff4-0000-1000-8000-00805f9b34fb
 
 Commands are unencrypted 0x7e-framed payloads. Power and colour are identical across the
-two units tested; brightness is not, so pick the dialect with --device. See README.md.
+two units tested. Brightness is a separate protocol per device, so pick the dialect with
+--device. See README.md.
 """
 
 import argparse
@@ -19,18 +20,16 @@ from bleak import BleakClient
 
 WRITE_UUID = "0000fff3-0000-1000-8000-00805f9b34fb"
 
-# MELK-specific login fragments. Not required on ELK -- verified: colour and brightness
-# both work on a fresh connection without them. They are also not well-formed 9-byte
-# frames (no 0xEF terminator), so they are opt-in via --init rather than sent by default.
+# MELK login fragments, opt-in via --init. ELK accepts colour and brightness on a fresh
+# connection with neither sent (verified). Both are 3 bytes with no 0xEF terminator.
 INIT_FRAMES = [bytes.fromhex("7e0783"), bytes.fromhex("7e0404")]
 
 POWER_ON = bytes.fromhex("7e00040100000000ef")
 POWER_ON_ALT = bytes.fromhex("7e0404f00001ff00ef")  # untested
 POWER_OFF = bytes.fromhex("7e0004000000ff00ef")
 
-# Brightness is a 0-100 field on both units and clamps above 100 (255 is indistinguishable
-# from 100). The two devices use incompatible frames: each one is completely inert on the
-# other, silently and with no error.
+# Brightness is a 0-100 field on both units and clamps above 100. Each device has its own
+# frame and ignores the other's, silently and with no error.
 BRIGHTNESS_MIN = 0
 BRIGHTNESS_MAX = 100
 
@@ -47,12 +46,12 @@ def brightness_frame(level: int, device: str) -> bytes:
     """Build a brightness packet for the given device dialect.
 
     ELK:  7e 00 01 LL 00 00 00 00 ef
-    MELK: 7e 04 01 LL ff 00 ff 00 ef  -- bytes 4-6 are not RGB; they must be ff 00 ff.
+    MELK: 7e 04 01 LL ff 00 ff 00 ef  -- bytes 4-6 are fixed control bytes.
     """
     if not BRIGHTNESS_MIN <= level <= BRIGHTNESS_MAX:
         raise ValueError(
             f"brightness must be {BRIGHTNESS_MIN}-{BRIGHTNESS_MAX}; "
-            f"{level} is out of range and the device clamps rather than scaling"
+            f"the device clamps anything above {BRIGHTNESS_MAX} to full"
         )
     if device == "melk":
         return bytes([0x7E, 0x04, 0x01, level, 0xFF, 0x00, 0xFF, 0x00, 0xEF])

@@ -21,20 +21,19 @@ GREEN:     7e 00 05 03 00 ff 00 00 ef
 BLUE:      7e 00 05 03 00 00 ff 00 ef
 ```
 
-The `ff` at offset 6 of the off frame is fixed padding, not a colour channel.
+Offset 6 of the off frame is fixed padding.
 
-## Brightness differs per device — no overlap
+## Brightness: one protocol per device
 
 | Device | Frame | Range |
 |--------|-------|-------|
 | ELK  | `7e 00 01 LL 00 00 00 00 ef` | 0–100, linear, clamps above |
 | MELK | `7e 04 01 LL ff 00 ff 00 ef` | 0–100, clamps above |
 
-Each form is **inert on the other device** — no error, no effect. Also inert on MELK:
-`7e 04 01 LL ff ff ff 00 ef`, the form the vendor app's `changeBrightness()` builds. Only
-`ff 00 ff` works.
+Each device ignores the other's form, silently and with no error. `7e 04 01 LL ff ff ff 00
+ef`, the form the vendor app's `changeBrightness()` builds, is also ignored by MELK.
 
-MELK's bytes 4–6 are not RGB. Brightness leaves colour untouched on both units.
+MELK's bytes 4–6 are fixed control bytes. Brightness leaves colour unchanged on both units.
 
 ```
 ELK:   7e 00 01 05 00 00 00 00 ef   very dim
@@ -44,22 +43,20 @@ MELK:  7e 04 01 32 ff 00 ff 00 ef   ~half
        7e 04 01 64 ff 00 ff 00 ef   full
 ```
 
-## Init frames: MELK-only, not required for ELK
+## Init frames: MELK login
 
 ```
 7e 07 83
 7e 04 04
 ```
 
-Verified: ELK accepts colour and brightness on a fresh connection with neither sent. These
-are documented as a MELK-specific login workaround. They are not valid 9-byte frames — no
-`ef` terminator, and each is a truncated prefix of a longer command in other variants.
-Do not send them unconditionally.
+ELK accepts colour and brightness on a fresh connection with neither sent (verified).
+Both fragments are 3 bytes with no `ef` terminator, and each is the truncated prefix of a
+longer command in other variants. Gate them behind an identified MELK model.
 
-## `05 02` does not give white
+## Colour temperature — `05 02`
 
-`7e 00 05 02 <warm> <cold> 00 00 ef` (warm + cold = 100) is documented as colour
-temperature. Measured on ELK:
+`7e 00 05 02 <warm> <cold> 00 00 ef` (warm + cold = 100) drives colour channels on ELK:
 
 | warm/cold | result |
 |-----------|--------|
@@ -67,15 +64,14 @@ temperature. Measured on ELK:
 | 0 / 100 | cyan |
 | 50 / 50 | blend of the two |
 
-On MELK, warm 100 produced no output at all. Neither unit has a usable white or amber
-emitter; the warmest available is an RGB approximation, which on MELK renders as plain
-white rather than amber.
+On MELK, warm 100 produced no output. Both units are RGB only; warm output must be
+approximated in RGB, and the approximation differs per unit.
 
 ## Operational notes
 
 - All writes unacknowledged (`response=False`).
 - Notify was silent throughout testing; track state client-side.
 - One central at a time — disconnect the vendor app first.
-- A persistent connection is strongly preferred: reconnecting per command on a constrained
-  host produced frequent "device not found" failures even with the lamp advertising
-  normally, which can look like a protocol failure and is not one.
+- Hold a persistent connection. Reconnecting per command on a constrained host produced
+  frequent "device not found" failures with the lamp advertising normally, which reads as a
+  protocol failure and is not one.

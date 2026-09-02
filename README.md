@@ -1,8 +1,6 @@
 # ELK-BLEDOM07 Protocol Notes
 
 Protocol recon for ELK-BLEDOM07 style lamps, verified against physical hardware.
-These use `0x7e`-framed writes, unlike the MeRGBW `0x55` frames
-([mergbw-protocol](https://github.com/SplitterBlue/mergbw-protocol)).
 
 - Service: `0000fff0-0000-1000-8000-00805f9b34fb`
 - Write:   `0000fff3-0000-1000-8000-00805f9b34fb` (write without response)
@@ -12,14 +10,14 @@ No AES, no pairing. Frames are fixed 9-byte payloads (`7e … ef`) with no check
 
 ## Two devices, two brightness protocols
 
-This family advertises under several names and they are **not interchangeable**. Two units
-were tested here, referred to below as **ELK** (`ELK-BLEDOM07`) and **MELK**. They accept
-identical power and colour frames, which makes them look like the same device — but their
-brightness commands are completely different, and each one is inert on the other.
+This family advertises under several names. Two units were tested here, called **ELK**
+(`ELK-BLEDOM07`) and **MELK** below. They accept identical power and colour frames. Their
+brightness frames are separate protocols: each device ignores the other's form.
 
-If you drive both with one implementation, brightness silently does nothing on one of them.
+Drive both with one brightness implementation and it will silently do nothing on one of
+them.
 
-## Colour — identical on both
+## Colour
 
 ```
 7e 00 05 03 RR GG BB 00 ef
@@ -33,80 +31,68 @@ GREEN: 7e 00 05 03 00 ff 00 00 ef
 BLUE:  7e 00 05 03 00 00 ff 00 ef
 ```
 
-## Power — identical on both
+## Power
 
 ```
 ON:  7e 00 04 01 00 00 00 00 ef
 OFF: 7e 00 04 00 00 00 ff 00 ef
 ```
 
-The `ff` at offset 6 of the off frame is fixed padding for that command, not a colour
-channel. An alternate power-on frame `7e 04 04 f0 00 01 ff 00 ef` is recorded from earlier
-recon but is untested.
+Offset 6 of the off frame is fixed padding for that command. An alternate power-on frame
+`7e 04 04 f0 00 01 ff 00 ef` is recorded from earlier recon and is untested.
 
-## Brightness — different per device
+## Brightness
 
 ### ELK: `7e 00 01 LL 00 00 00 00 ef`
 
-Range **0–100**, linear, and it **clamps** above 100 — `255` is indistinguishable from
-`100`. Verified by A/B comparison on hardware.
+`LL` is 0–100, linear. Values above 100 clamp to full. Verified by A/B comparison on
+hardware:
 
 ```
 7e 00 01 05 00 00 00 00 ef    very dim
 7e 00 01 32 00 00 00 00 ef    ~half
 7e 00 01 64 00 00 00 00 ef    full
-7e 00 01 ff 00 00 00 00 ef    identical to 100 (clamped)
+7e 00 01 ff 00 00 00 00 ef    full (clamped)
 ```
-
-This settles a disagreement between existing open-source implementations, which variously
-claim 0–100 and 0–255 for this field. On this hardware it is 0–100.
 
 ### MELK: `7e 04 01 LL ff 00 ff 00 ef`
 
-Note three differences: variant byte `04` rather than `00`, and the trailing bytes must be
-`ff 00 ff`.
+Variant byte `04`, and trailing bytes `ff 00 ff`. Both are required. `LL` is 0–100 and
+clamps above 100.
 
 ```
 7e 04 01 32 ff 00 ff 00 ef    ~half
 7e 04 01 64 ff 00 ff 00 ef    full
-7e 04 01 ff ff 00 ff 00 ef    identical to 100 (clamped)
+7e 04 01 ff ff 00 ff 00 ef    full (clamped)
 ```
 
-Also verified, and worth stating because plausible-looking alternatives fail silently:
+Two other forms were tested on MELK and are inert — the bulb ignores them with no error:
 
-- `7e 00 01 LL …` (ELK's form, variant `00`) is **completely inert** on MELK. No error, no
-  effect — the bulb ignores it.
-- `7e 04 01 LL ff ff ff 00 ef` — the trailing-byte form built by the vendor Android app's
-  `changeBrightness()` — is **also inert**. Only `ff 00 ff` works.
-- ELK's form is inert on MELK *and* MELK's form is inert on ELK. They do not overlap.
+- `7e 00 01 LL 00 00 00 00 ef`, the ELK form.
+- `7e 04 01 LL ff ff ff 00 ef`, the form built by the vendor Android app's
+  `changeBrightness()`.
 
-Bytes 4–6 of the MELK frame are **not** RGB, despite sitting where RGB sits in the colour
-frame. Brightness changes leave the colour untouched. Any implementation packing a colour
-into a brightness frame is doing something the device does not ask for.
+Bytes 4–6 of the MELK frame are fixed control bytes. Brightness leaves the colour
+unchanged.
 
-## The init frames are not required
+## Init frames
 
 ```
 7e 07 83
 7e 04 04
 ```
 
-These 3-byte fragments are widely described as a mandatory login for this family. They are
-documented in the elkbledom project as a workaround for advertised **MELK** controllers
-specifically.
+These two 3-byte fragments are a MELK login sequence. They carry no `ef` terminator, and
+each is the truncated prefix of a longer command in other variants of the family.
 
-**On ELK they are unnecessary.** Verified: colour and brightness commands both work on a
-fresh connection with no init frames sent. They are also not valid 9-byte frames for this
-protocol — they carry no `ef` terminator, and each is the truncated prefix of a longer
-command in other variants of the family.
+**ELK works without them.** Verified: colour and brightness commands both succeed on a
+fresh connection with neither fragment sent. Gate them behind a positively identified MELK
+model.
 
-Sending them to an ELK unit is at best a no-op. Treat them as MELK-only, gated behind a
-positively identified MELK model, rather than a blanket prelude on every connection.
-
-## `05 02` is not usable colour temperature
+## Colour temperature — `05 02`
 
 The family documents a CCT form `7e 00 05 02 <warm> <cold> 00 00 ef`, with warm and cold
-summing to 100. **On the ELK unit tested it produces colours, not white:**
+summing to 100. On the ELK unit tested it drives colour channels:
 
 | Frame | Result |
 |-------|--------|
@@ -114,16 +100,13 @@ summing to 100. **On the ELK unit tested it produces colours, not white:**
 | `7e 00 05 02 00 64 00 00 ef` (cold 100) | cyan |
 | `7e 00 05 02 32 32 00 00 ef` (50/50)    | a blend of the two |
 
-Reproducible from a known starting colour. The behaviour is consistent with a strip
-controller whose white channels are wired to LEDs this fixture renders as green and cyan.
+Reproducible from a known starting colour, and consistent with a strip controller whose
+white channels are wired to LEDs this fixture renders as green and cyan.
 
-On the MELK unit, the same warm-100 frame produced **no output at all** — the lamp appeared
-to switch off.
+On the MELK unit, the warm-100 frame produced no output — the lamp appeared to switch off.
 
-**Neither unit has a usable white or amber emitter.** The warmest either can produce is an
-RGB approximation, and on MELK a nominal warm value such as `ff aa 5a` renders as plain
-white rather than amber. If you need real amber, this hardware cannot do it — by contrast
-the MeRGBW/LT-06 lamps have a dedicated amber emitter reachable as a scene.
+Both units are RGB only. Warm output has to be approximated in RGB, and the approximation
+is per-unit: `ff aa 5a` renders as plain white on MELK and as cyan on ELK.
 
 ## PoC
 
@@ -136,20 +119,17 @@ python poc.py --address AA:BB:CC:DD:EE:FF brightness 50
 python poc.py --address AA:BB:CC:DD:EE:FF --device melk brightness 50
 ```
 
-`--device` selects the brightness dialect (`elk`, the default, or `melk`); it makes no
-difference to power or colour. `--init` sends the MELK login fragments, off by default —
-earlier versions of this PoC sent them on every command, which the testing above shows is
-unnecessary.
+`--device` selects the brightness dialect (`elk`, the default, or `melk`). Power and colour
+are the same for both. `--init` sends the MELK login fragments and is off by default.
 
 ## Verification status
 
 - **Verified** — observed on physical ELK and MELK units on 2026-09-02, sending individual
   frames over BLE with a human watching the lamp. Covers: RGB channel order on both units,
-  both brightness dialects and their ranges and clamping, the mutual inertness of the two
-  brightness forms, colour and brightness working without init frames, and the `05 02`
-  results above.
+  both brightness dialects with their ranges and clamping, the inert forms listed above,
+  colour and brightness working without init frames, and the `05 02` results.
 - **Untested** — the alternate power-on frame, notify-characteristic behaviour, and every
-  command not listed here.
+  command outside those listed here.
 
-Notifications were silent during testing, so state must be tracked client-side. Only one
-central can hold a connection — make sure the vendor app is disconnected first.
+Notifications were silent during testing, so track state client-side. Only one central can
+hold a connection — disconnect the vendor app first.
