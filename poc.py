@@ -2,14 +2,14 @@
 """
 Proof of concept controller for ELK-BLEDOM07 style lights using the 0x7e BLE protocol.
 
-The devices tested expose:
+Devices expose:
   - Service: 0000fff0-0000-1000-8000-00805f9b34fb
   - Write:   0000fff3-0000-1000-8000-00805f9b34fb (no response)
   - Notify:  0000fff4-0000-1000-8000-00805f9b34fb
 
-Commands are unencrypted 0x7e-framed payloads. Power and colour are identical across the
-two units tested. Brightness is a separate protocol per device, so pick the dialect with
---device. See README.md.
+Commands are plaintext 0x7e-framed payloads. Power and color are identical across both
+units. Brightness is a separate protocol per device, so pick the dialect with --device.
+See README.md.
 """
 
 import argparse
@@ -20,8 +20,8 @@ from bleak import BleakClient
 
 WRITE_UUID = "0000fff3-0000-1000-8000-00805f9b34fb"
 
-# MELK login fragments, opt-in via --init. ELK accepts colour and brightness on a fresh
-# connection with neither sent (verified). Both are 3 bytes with no 0xEF terminator.
+# MELK login fragments, opt-in via --init. ELK accepts color and brightness on a fresh
+# connection with neither sent. Both are 3 bytes with no 0xEF terminator.
 INIT_FRAMES = [bytes.fromhex("7e0783"), bytes.fromhex("7e0404")]
 
 POWER_ON = bytes.fromhex("7e00040100000000ef")
@@ -35,7 +35,7 @@ BRIGHTNESS_MAX = 100
 
 
 def color_frame(r: int, g: int, b: int) -> bytes:
-    """Build a colour packet: 7e 00 05 03 RR GG BB 00 ef. Channel order is R,G,B."""
+    """Build a color packet: 7e 00 05 03 RR GG BB 00 ef. Channel order is R,G,B."""
     for val in (r, g, b):
         if not 0 <= val <= 255:
             raise ValueError("RGB values must be 0-255")
@@ -86,19 +86,19 @@ def parse_args() -> argparse.Namespace:
         "--device",
         choices=["elk", "melk"],
         default="elk",
-        help="brightness dialect; power and colour are identical (default: elk)",
+        help="brightness dialect; power and color are identical (default: elk)",
     )
     parser.add_argument(
         "--init",
         action="store_true",
-        help="send the MELK login fragments first (not required on ELK)",
+        help="send the MELK login fragments first",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     for name in PRESETS:
         sub.add_parser(name, help=f"Send preset '{name}'")
 
-    color = sub.add_parser("color", help="Send arbitrary RGB colour")
+    color = sub.add_parser("color", help="Send arbitrary RGB color")
     color.add_argument("r", type=int)
     color.add_argument("g", type=int)
     color.add_argument("b", type=int)
